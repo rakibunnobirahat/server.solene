@@ -67,7 +67,8 @@ export const createBooking = async (bookingData) => {
             lastName: bookingData.lastName,
             email: bookingData.email,
             phone: bookingData.phone,
-            notes: bookingData.notes
+            notes: bookingData.notes,
+            price: bookingData.price
         });
         const savedBooking = await newBooking.save();
         return savedBooking;

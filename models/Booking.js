@@ -43,6 +43,10 @@ const bookingSchema = mongoose.Schema({
         type: String,
         default: ''
     },
+    price: {
+        type: String,
+        default: ''
+    },
     status: {
         type: String,
         required: true,
