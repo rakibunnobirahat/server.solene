@@ -4,7 +4,7 @@ import getAllTreatments from './routes/treatments.js';
 import { getAllBookings, getBookedSlots, createBooking, updateBookingStatus, getBookingById } from './routes/bookings.js';
 import dotenv from 'dotenv';
 import Treatment from './models/Treatment.js';
-import { loginUser } from './routes/auth.js';
+import { loginUser, registerUser } from './routes/auth.js';
 import { requireAuth, isAuthError, sendUnauthorized } from './auth/requireAuth.js';
 dotenv.config();
 
@@ -60,6 +60,31 @@ const server = http.createServer(
                     // Generic 401 for bad credentials; avoid leaking which part failed.
                     res.writeHead(401, corsHeaders);
                     res.end(JSON.stringify({ success: false, error: error.message || 'Invalid email or password' }));
+                }
+            });
+            return;
+        }
+
+        // Route: POST /api/auth/register  (hidden — gated by ADMIN_SETUP_KEY, not linked in the UI)
+        if (req.url === '/api/auth/register' && req.method === 'POST') {
+            let body = '';
+            req.on('data', chunk => { body += chunk.toString(); });
+            req.on('end', async () => {
+                try {
+                    if (!body) {
+                        res.writeHead(400, corsHeaders);
+                        res.end(JSON.stringify({ success: false, error: "Empty request payload body" }));
+                        return;
+                    }
+                    const { email, password, setupKey } = JSON.parse(body);
+                    const { user } = await registerUser({ email, password, setupKey });
+                    res.writeHead(201, corsHeaders);
+                    res.end(JSON.stringify({ success: true, message: 'Admin account created', user }));
+                } catch (error) {
+                    // 403 when the gate rejects; 400 for validation issues.
+                    const disabled = error.message === 'Registration is disabled';
+                    res.writeHead(disabled ? 403 : 400, corsHeaders);
+                    res.end(JSON.stringify({ success: false, error: error.message }));
                 }
             });
             return;
