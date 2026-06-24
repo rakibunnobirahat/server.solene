@@ -4,6 +4,8 @@ import getAllTreatments from './routes/treatments.js';
 import { getAllBookings, getBookedSlots, createBooking, updateBookingStatus, getBookingById } from './routes/bookings.js';
 import dotenv from 'dotenv';
 import Treatment from './models/Treatment.js';
+import { loginUser } from './routes/auth.js';
+import { requireAuth, isAuthError, sendUnauthorized } from './auth/requireAuth.js';
 dotenv.config();
 
 const PORT = process.env.PORT;
@@ -23,8 +25,8 @@ const server = http.createServer(
         // Base headers template
         const corsHeaders = {
             'Content-Type': 'application/json',
-            'Access-Control-Allow-Methods': 'POST, GET, OPTIONS, PATCH',
-            'Access-Control-Allow-Headers': 'Content-Type'
+            'Access-Control-Allow-Methods': 'POST, GET, OPTIONS, PATCH, DELETE',
+            'Access-Control-Allow-Headers': 'Content-Type, Authorization'
         };
 
         // Dynamically append the origin if it matches your whitelist
@@ -36,6 +38,30 @@ const server = http.createServer(
         if (req.method === 'OPTIONS') {
             res.writeHead(204, corsHeaders);
             res.end();
+            return;
+        }
+
+        // Route: POST /api/auth/login  (public — issues an admin JWT)
+        if (req.url === '/api/auth/login' && req.method === 'POST') {
+            let body = '';
+            req.on('data', chunk => { body += chunk.toString(); });
+            req.on('end', async () => {
+                try {
+                    if (!body) {
+                        res.writeHead(400, corsHeaders);
+                        res.end(JSON.stringify({ success: false, error: "Empty request payload body" }));
+                        return;
+                    }
+                    const { email, password } = JSON.parse(body);
+                    const { token, user } = await loginUser({ email, password });
+                    res.writeHead(200, corsHeaders);
+                    res.end(JSON.stringify({ success: true, token, user }));
+                } catch (error) {
+                    // Generic 401 for bad credentials; avoid leaking which part failed.
+                    res.writeHead(401, corsHeaders);
+                    res.end(JSON.stringify({ success: false, error: error.message || 'Invalid email or password' }));
+                }
+            });
             return;
         }
 
@@ -65,8 +91,12 @@ const server = http.createServer(
             }));
         }
 
-        // Route: POST /api/treatments
+        // Route: POST /api/treatments  (admin only)
         else if (req.url == '/api/treatments' && req.method == 'POST') {
+            try { requireAuth(req); } catch (err) {
+                if (isAuthError(err)) { sendUnauthorized(res, corsHeaders, err.message); return; }
+                throw err;
+            }
             let body = '';
 
             // 1. Listen for incoming stream chunks and append them to a string
@@ -120,8 +150,12 @@ const server = http.createServer(
             return;
         }
 
-        // Route: DELETE /api/treatments/:id
+        // Route: DELETE /api/treatments/:id  (admin only)
         else if (req.url.startsWith('/api/treatments/') && req.method == 'DELETE') {
+            try { requireAuth(req); } catch (err) {
+                if (isAuthError(err)) { sendUnauthorized(res, corsHeaders, err.message); return; }
+                throw err;
+            }
             const urlParts = req.url.split('/');
             const treatmentId = urlParts[urlParts.length - 1];
             try {
@@ -147,9 +181,13 @@ const server = http.createServer(
             }
         }
 
-        // Route: GET /api/bookings
+        // Route: GET /api/bookings  (admin only — exposes customer PII)
         else if (req.url == '/api/bookings' && req.method == 'GET') {
             try {
+                try { requireAuth(req); } catch (err) {
+                    if (isAuthError(err)) { sendUnauthorized(res, corsHeaders, err.message); return; }
+                    throw err;
+                }
                 const bookingData = await getAllBookings();
                 res.writeHead(200, corsHeaders);
                 res.end(JSON.stringify({
@@ -187,8 +225,12 @@ const server = http.createServer(
             }
         }
 
-        // Route: GET /api/bookings/:id
+        // Route: GET /api/bookings/:id  (admin only — exposes customer PII)
         else if (req.url.startsWith('/api/bookings/') && req.method == 'GET') {
+            try { requireAuth(req); } catch (err) {
+                if (isAuthError(err)) { sendUnauthorized(res, corsHeaders, err.message); return; }
+                throw err;
+            }
             const urlParts = req.url.split('/');
             const bookingId = urlParts[urlParts.length - 1];
             try {
@@ -243,8 +285,12 @@ const server = http.createServer(
             return;
         }
 
-        // Route: PATCH /api/bookings/:id
+        // Route: PATCH /api/bookings/:id  (admin only)
         else if (req.url.startsWith('/api/bookings/') && req.method == 'PATCH') {
+            try { requireAuth(req); } catch (err) {
+                if (isAuthError(err)) { sendUnauthorized(res, corsHeaders, err.message); return; }
+                throw err;
+            }
             const urlParts = req.url.split('/');
             const bookingId = urlParts[urlParts.length - 1];
 
