@@ -1,4 +1,5 @@
 import http from 'http';
+import { isValidObjectId } from 'mongoose';
 import connectDB from './config/db.js';
 import getAllTreatments from './routes/treatments.js';
 import { getAllBookings, getBookedSlots, createBooking, updateBookingStatus, getBookingById } from './routes/bookings.js';
@@ -6,6 +7,7 @@ import dotenv from 'dotenv';
 import Treatment from './models/Treatment.js';
 import { loginUser, registerUser } from './routes/auth.js';
 import { requireAuth, isAuthError, sendUnauthorized } from './auth/requireAuth.js';
+import { toClientError } from './utils/errorResponse.js';
 dotenv.config();
 
 const PORT = process.env.PORT;
@@ -57,9 +59,12 @@ const server = http.createServer(
                     res.writeHead(200, corsHeaders);
                     res.end(JSON.stringify({ success: true, token, user }));
                 } catch (error) {
-                    // Generic 401 for bad credentials; avoid leaking which part failed.
-                    res.writeHead(401, corsHeaders);
-                    res.end(JSON.stringify({ success: false, error: error.message || 'Invalid email or password' }));
+                    // ClientError → its own status/message (e.g. 401 invalid creds);
+                    // anything unexpected collapses to a generic 500.
+                    console.error("Error processing login:", error.message);
+                    const { status, message } = toClientError(error, 500);
+                    res.writeHead(status, corsHeaders);
+                    res.end(JSON.stringify({ success: false, error: message }));
                 }
             });
             return;
@@ -81,10 +86,12 @@ const server = http.createServer(
                     res.writeHead(201, corsHeaders);
                     res.end(JSON.stringify({ success: true, message: 'Admin account created', user }));
                 } catch (error) {
-                    // 403 when the gate rejects; 400 for validation issues.
-                    const disabled = error.message === 'Registration is disabled';
-                    res.writeHead(disabled ? 403 : 400, corsHeaders);
-                    res.end(JSON.stringify({ success: false, error: error.message }));
+                    // ClientError carries the right status (403 gate, 409 dup, 400 invalid);
+                    // unexpected errors collapse to a generic 500.
+                    console.error("Error processing registration:", error.message);
+                    const { status, message } = toClientError(error, 500);
+                    res.writeHead(status, corsHeaders);
+                    res.end(JSON.stringify({ success: false, error: message }));
                 }
             });
             return;
@@ -162,14 +169,10 @@ const server = http.createServer(
                     }));
 
                 } catch (error) {
-                    // Handle validation errors (e.g., missing fields, duplicate emails) or JSON syntax errors
-                    console.error("Error processing POST request:", error.message);
-
-                    res.writeHead(400);
-                    res.end(JSON.stringify({
-                        success: false,
-                        error: error.name === 'ValidationError' ? error.message : "Invalid JSON format received"
-                    }));
+                    console.error("Error processing POST request for treatments:", error.message);
+                    const { status, message } = toClientError(error, 400);
+                    res.writeHead(status, corsHeaders);
+                    res.end(JSON.stringify({ success: false, error: message }));
                 }
             });
             return;
@@ -183,6 +186,11 @@ const server = http.createServer(
             }
             const urlParts = req.url.split('/');
             const treatmentId = urlParts[urlParts.length - 1];
+            if (!isValidObjectId(treatmentId)) {
+                res.writeHead(400, corsHeaders);
+                res.end(JSON.stringify({ success: false, error: "Invalid treatment ID" }));
+                return;
+            }
             try {
                 const deletedTreatment = await Treatment.findByIdAndDelete(treatmentId);
                 if (!deletedTreatment) {
@@ -198,11 +206,9 @@ const server = http.createServer(
                 }));
             } catch (error) {
                 console.error("Error processing DELETE request for treatments:", error.message);
-                res.writeHead(400, corsHeaders);
-                res.end(JSON.stringify({
-                    success: false,
-                    error: error.message
-                }));
+                const { status, message } = toClientError(error, 500);
+                res.writeHead(status, corsHeaders);
+                res.end(JSON.stringify({ success: false, error: message }));
             }
         }
 
@@ -221,8 +227,9 @@ const server = http.createServer(
                 }));
             } catch (error) {
                 console.error("Error fetching bookings:", error.message);
-                res.writeHead(500, corsHeaders);
-                res.end(JSON.stringify({ success: false, error: error.message }));
+                const { status, message } = toClientError(error, 500);
+                res.writeHead(status, corsHeaders);
+                res.end(JSON.stringify({ success: false, error: message }));
             }
         }
 
@@ -245,8 +252,9 @@ const server = http.createServer(
                 }));
             } catch (error) {
                 console.error("Error fetching booked slots:", error.message);
-                res.writeHead(500, corsHeaders);
-                res.end(JSON.stringify({ success: false, error: error.message }));
+                const { status, message } = toClientError(error, 500);
+                res.writeHead(status, corsHeaders);
+                res.end(JSON.stringify({ success: false, error: message }));
             }
         }
 
@@ -258,6 +266,11 @@ const server = http.createServer(
             }
             const urlParts = req.url.split('/');
             const bookingId = urlParts[urlParts.length - 1];
+            if (!isValidObjectId(bookingId)) {
+                res.writeHead(400, corsHeaders);
+                res.end(JSON.stringify({ success: false, error: "Invalid booking ID" }));
+                return;
+            }
             try {
                 const booking = await getBookingById(bookingId);
                 if (!booking) {
@@ -272,8 +285,9 @@ const server = http.createServer(
                 }));
             } catch (error) {
                 console.error("Error fetching single booking:", error.message);
-                res.writeHead(450, corsHeaders); // using 450/400 is fine
-                res.end(JSON.stringify({ success: false, error: error.message }));
+                const { status, message } = toClientError(error, 500);
+                res.writeHead(status, corsHeaders);
+                res.end(JSON.stringify({ success: false, error: message }));
             }
         }
 
@@ -300,11 +314,9 @@ const server = http.createServer(
                     }));
                 } catch (error) {
                     console.error("Error processing POST request for bookings:", error.message);
-                    res.writeHead(400, corsHeaders);
-                    res.end(JSON.stringify({
-                        success: false,
-                        error: error.message
-                    }));
+                    const { status, message } = toClientError(error, 400);
+                    res.writeHead(status, corsHeaders);
+                    res.end(JSON.stringify({ success: false, error: message }));
                 }
             });
             return;
@@ -318,6 +330,11 @@ const server = http.createServer(
             }
             const urlParts = req.url.split('/');
             const bookingId = urlParts[urlParts.length - 1];
+            if (!isValidObjectId(bookingId)) {
+                res.writeHead(400, corsHeaders);
+                res.end(JSON.stringify({ success: false, error: "Invalid booking ID" }));
+                return;
+            }
 
             let body = '';
             req.on('data', chunk => {
@@ -353,11 +370,9 @@ const server = http.createServer(
                     }));
                 } catch (error) {
                     console.error("Error processing PATCH request for bookings:", error.message);
-                    res.writeHead(400, corsHeaders);
-                    res.end(JSON.stringify({
-                        success: false,
-                        error: error.message
-                    }));
+                    const { status, message } = toClientError(error, 400);
+                    res.writeHead(status, corsHeaders);
+                    res.end(JSON.stringify({ success: false, error: message }));
                 }
             });
             return;

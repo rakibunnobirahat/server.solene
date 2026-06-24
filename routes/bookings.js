@@ -1,4 +1,5 @@
 import Booking from "../models/Booking.js";
+import { ClientError } from "../utils/errorResponse.js";
 
 /**
  * Get all bookings from the database.
@@ -56,7 +57,7 @@ export const createBooking = async (bookingData) => {
             status: { $ne: 'Cancelled' }
         });
         if (existing) {
-            throw new Error(`The ${bookingData.time} slot on ${bookingData.date} is already booked. Please choose a different time.`);
+            throw new ClientError(`The ${bookingData.time} slot on ${bookingData.date} is already booked. Please choose a different time.`, 409);
         }
         const newBooking = new Booking({
             treatment: bookingData.treatment,

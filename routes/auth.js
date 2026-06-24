@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import User from '../models/User.js';
 import { signToken } from '../auth/jwt.js';
+import { ClientError } from '../utils/errorResponse.js';
 
 /**
  * Constant-time string comparison so the setup key can't be guessed by
@@ -22,7 +23,7 @@ const safeEqual = (a, b) => {
  */
 export const loginUser = async ({ email, password }) => {
     if (!email || !password) {
-        throw new Error('Email and password are required');
+        throw new ClientError('Email and password are required', 400);
     }
 
     const normalizedEmail = String(email).toLowerCase().trim();
@@ -30,15 +31,15 @@ export const loginUser = async ({ email, password }) => {
     // passwordHash is select:false on the schema, so request it explicitly.
     const user = await User.findOne({ email: normalizedEmail }).select('+passwordHash');
 
-    const INVALID = 'Invalid email or password';
+    // Single generic 401 for both unknown email and wrong password (no enumeration).
+    const invalid = () => new ClientError('Invalid email or password', 401);
     if (!user) {
-        // Still run a comparison-shaped path is overkill here; just reject generically.
-        throw new Error(INVALID);
+        throw invalid();
     }
 
     const matches = await user.comparePassword(password);
     if (!matches) {
-        throw new Error(INVALID);
+        throw invalid();
     }
 
     const token = signToken(user);
@@ -58,20 +59,20 @@ export const registerUser = async ({ email, password, setupKey }) => {
 
     // No key configured, or wrong/empty key supplied → registration is closed.
     if (!SETUP_KEY || !setupKey || !safeEqual(setupKey, SETUP_KEY)) {
-        throw new Error('Registration is disabled');
+        throw new ClientError('Registration is disabled', 403);
     }
 
     if (!email || !password) {
-        throw new Error('Email and password are required');
+        throw new ClientError('Email and password are required', 400);
     }
     if (String(password).length < 8) {
-        throw new Error('Password must be at least 8 characters');
+        throw new ClientError('Password must be at least 8 characters', 400);
     }
 
     const normalizedEmail = String(email).toLowerCase().trim();
     const existing = await User.findOne({ email: normalizedEmail });
     if (existing) {
-        throw new Error('An account with this email already exists');
+        throw new ClientError('An account with this email already exists', 409);
     }
 
     const passwordHash = await User.hashPassword(password);
