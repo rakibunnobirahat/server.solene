@@ -8,6 +8,23 @@ import Treatment from './models/Treatment.js';
 import { loginUser, registerUser } from './routes/auth.js';
 import { requireAuth, isAuthError, sendUnauthorized } from './auth/requireAuth.js';
 import { toClientError } from './utils/errorResponse.js';
+import { checkRateLimit, getClientIp } from './auth/rateLimit.js';
+import { validate, bookingCreateSchema, bookingPatchSchema, treatmentCreateSchema } from './validation/schemas.js';
+
+// Reject and respond when an IP exceeds the limit; returns true if blocked.
+const rateLimited = (req, res, headers, bucket, opts) => {
+    const { allowed, retryAfter } = checkRateLimit(`${bucket}:${getClientIp(req)}`, opts);
+    if (!allowed) {
+        res.writeHead(429, { ...headers, 'Retry-After': String(retryAfter) });
+        res.end(JSON.stringify({ success: false, error: 'Too many attempts. Please try again later.' }));
+        return true;
+    }
+    return false;
+};
+
+// Auth throttles: 5 logins / 15 min, 10 register attempts / 15 min, per IP.
+const LOGIN_LIMIT = { limit: 5, windowMs: 15 * 60 * 1000 };
+const REGISTER_LIMIT = { limit: 10, windowMs: 15 * 60 * 1000 };
 dotenv.config();
 
 const PORT = process.env.PORT;
@@ -45,6 +62,7 @@ const server = http.createServer(
 
         // Route: POST /api/auth/login  (public — issues an admin JWT)
         if (req.url === '/api/auth/login' && req.method === 'POST') {
+            if (rateLimited(req, res, corsHeaders, 'login', LOGIN_LIMIT)) return;
             let body = '';
             req.on('data', chunk => { body += chunk.toString(); });
             req.on('end', async () => {
@@ -72,6 +90,7 @@ const server = http.createServer(
 
         // Route: POST /api/auth/register  (hidden — gated by ADMIN_SETUP_KEY, not linked in the UI)
         if (req.url === '/api/auth/register' && req.method === 'POST') {
+            if (rateLimited(req, res, corsHeaders, 'register', REGISTER_LIMIT)) return;
             let body = '';
             req.on('data', chunk => { body += chunk.toString(); });
             req.on('end', async () => {
@@ -141,23 +160,17 @@ const server = http.createServer(
                 try {
                     // Check if the body is completely empty before parsing
                     if (!body) {
-                        res.writeHead(400);
+                        res.writeHead(400, corsHeaders);
                         res.end(JSON.stringify({ success: false, error: "Empty request payload body" }));
                         return;
                     }
 
-                    // Parse the string into a valid JavaScript Object
-                    const parsedData = JSON.parse(body);
+                    // Parse + validate (unknown keys are stripped → no mass assignment)
+                    const data = validate(treatmentCreateSchema, JSON.parse(body));
 
-                    // 3. Instantiate your schema structural model with the input data
-                    const newTreatment = new Treatment({
-                        name: parsedData.name,
-                        description: parsedData.description,
-                        price: parsedData.price,
-                        icon: parsedData.icon
-                    });
+                    const newTreatment = new Treatment(data);
 
-                    // 4. Save to MongoDB (Mongoose validates fields automatically here)
+                    // Save to MongoDB
                     const savedTreatment = await newTreatment.save();
 
                     // 5. Respond back to the React client with a 201 Created status code
@@ -304,8 +317,8 @@ const server = http.createServer(
                         res.end(JSON.stringify({ success: false, error: "Empty request payload body" }));
                         return;
                     }
-                    const parsedData = JSON.parse(body);
-                    const savedBooking = await createBooking(parsedData);
+                    const data = validate(bookingCreateSchema, JSON.parse(body));
+                    const savedBooking = await createBooking(data);
                     res.writeHead(201, corsHeaders);
                     res.end(JSON.stringify({
                         success: true,
@@ -347,16 +360,11 @@ const server = http.createServer(
                         res.end(JSON.stringify({ success: false, error: "Empty request payload body" }));
                         return;
                     }
-                    const parsedData = JSON.parse(body);
-                    if (!parsedData.status) {
-                        res.writeHead(400, corsHeaders);
-                        res.end(JSON.stringify({ success: false, error: "Missing status field" }));
-                        return;
-                    }
+                    const { status: newStatus, date, time } = validate(bookingPatchSchema, JSON.parse(body));
                     const extraFields = {};
-                    if (parsedData.date) extraFields.date = parsedData.date;
-                    if (parsedData.time) extraFields.time = parsedData.time;
-                    const updatedBooking = await updateBookingStatus(bookingId, parsedData.status, extraFields);
+                    if (date) extraFields.date = date;
+                    if (time) extraFields.time = time;
+                    const updatedBooking = await updateBookingStatus(bookingId, newStatus, extraFields);
                     if (!updatedBooking) {
                         res.writeHead(404, corsHeaders);
                         res.end(JSON.stringify({ success: false, error: "Booking not found" }));
